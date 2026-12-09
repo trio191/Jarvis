@@ -145,6 +145,7 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toMatch(/only answering a salam .* do NOT greet again/);
     expect(prompt).toMatch(/\[Voice message\], \[Image\], \[Video\]/);
     expect(prompt).toMatch(/escalate_to_owner: ONLY when/);
+    expect(prompt).toMatch(/WhatsApp group where someone @mentioned you\. Reply to NAME only/);
   });
 
   it("asks for a human, friendly WhatsApp style and uses the customer's name", () => {

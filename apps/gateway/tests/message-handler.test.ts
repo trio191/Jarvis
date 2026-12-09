@@ -9,8 +9,8 @@ function ctx(web = new FakeWeb(), sock = new FakeSocket()): HandlerContext & { s
 }
 
 describe("helpers", () => {
-  it("ignores groups, status, broadcasts and channels", () => {
-    expect(isIgnoredJid("12345@g.us")).toBe(true);
+  it("ignores status, broadcasts and channels (groups go through the mention check)", () => {
+    expect(isIgnoredJid("12345@g.us")).toBe(false);
     expect(isIgnoredJid("status@broadcast")).toBe(true);
     expect(isIgnoredJid("123@newsletter")).toBe(true);
     expect(isIgnoredJid(null)).toBe(true);

@@ -4,7 +4,7 @@ import type { IncomingMedia, WebClient } from "./web-client.js";
 
 /** The parts of a Baileys socket the handler needs — small enough to fake in tests. */
 export interface SocketLike {
-  sendMessage(jid: string, content: { text: string }): Promise<{ key: { id?: string | null } } | undefined>;
+  sendMessage(jid: string, content: { text: string }, options?: { quoted?: WAMessage }): Promise<{ key: { id?: string | null } } | undefined>;
   sendPresenceUpdate(type: "composing" | "paused" | "available", jid?: string): Promise<void>;
   readMessages(keys: WAMessage["key"][]): Promise<void>;
 }
@@ -26,16 +26,40 @@ export interface HandlerContext {
   ownerEchoDelayMs?: number;
   /** Downloads voice notes, images and videos. Without it, media messages are ignored. */
   media?: MediaDeps;
+  /** The bot's own ids (phone number and LID) — used to detect @mentions in groups. */
+  botIds?: () => string[];
+  /** Group name lookup (cached by the session). */
+  groupName?: (groupJid: string) => Promise<string>;
 }
 
 const TOO_LARGE_REPLY = "Sorry, that file is too large for me to open. Could you send a shorter clip or type your question? 🙏";
 
 const USER_SUFFIX = "@s.whatsapp.net";
 
-/** Groups, status updates, broadcast lists and channels are never answered. */
+/** Status updates, broadcast lists and channels are never answered. (Groups: only when @mentioned.) */
 export function isIgnoredJid(jid: string | null | undefined): boolean {
   if (!jid) return true;
-  return jid.endsWith("@g.us") || jid.endsWith("@broadcast") || jid.endsWith("@newsletter") || jid === "status@broadcast";
+  return jid.endsWith("@broadcast") || jid.endsWith("@newsletter") || jid === "status@broadcast";
+}
+
+export const isGroupJid = (jid: string | null | undefined) => !!jid?.endsWith("@g.us");
+
+/** "923001112223:5@s.whatsapp.net" → "923001112223" (device suffix and server removed). */
+export const userPart = (jid: string) => jid.split("@")[0].split(":")[0];
+
+/** All JIDs @mentioned in a message (text, or a photo/video caption). */
+export function mentionedJids(message: WAMessage["message"]): string[] {
+  if (!message) return [];
+  const m = message.ephemeralMessage?.message ?? message.viewOnceMessage?.message ?? message.viewOnceMessageV2?.message ?? message;
+  const holders = [m.extendedTextMessage, m.imageMessage, m.videoMessage, m.documentMessage] as ({ contextInfo?: { mentionedJid?: string[] | null } | null } | null | undefined)[];
+  return holders.flatMap((h) => h?.contextInfo?.mentionedJid ?? []);
+}
+
+/** Remove "@923001112223" style mention tokens of the bot from the text. */
+export function stripMentions(text: string, ids: string[]): string {
+  let out = text;
+  for (const id of ids) out = out.replaceAll(`@${id}`, " ");
+  return out.replace(/\s{2,}/g, " ").trim();
 }
 
 /**
@@ -75,8 +99,8 @@ export function phoneToJid(phoneOrJid: string): string {
   return `${phoneOrJid.replace(/[^\d]/g, "")}${USER_SUFFIX}`;
 }
 
-export async function sendTracked(ctx: Pick<HandlerContext, "sock" | "sentByBot">, jid: string, text: string) {
-  const sent = await ctx.sock.sendMessage(jid, { text });
+export async function sendTracked(ctx: Pick<HandlerContext, "sock" | "sentByBot">, jid: string, text: string, quoted?: WAMessage) {
+  const sent = await ctx.sock.sendMessage(jid, { text }, quoted ? { quoted } : undefined);
   const id = sent?.key?.id;
   if (id) {
     ctx.sentByBot.add(id);
@@ -101,6 +125,7 @@ export async function handleUpsert(
 }
 
 async function handleOne(msg: WAMessage, type: string, ctx: HandlerContext) {
+  if (isGroupJid(msg.key.remoteJid)) return handleGroup(msg, type, ctx);
   const jid = chatJid(msg.key);
   if (!jid || isIgnoredJid(jid) || isIgnoredJid(msg.key.remoteJid)) return;
   const text = extractText(msg.message);
@@ -146,5 +171,50 @@ async function handleOne(msg: WAMessage, type: string, ctx: HandlerContext) {
     ctx.logger.info({ businessId: ctx.businessId, status: result.status }, "handled customer message");
   } finally {
     await ctx.sock.sendPresenceUpdate("paused", jid).catch(() => undefined);
+  }
+}
+
+/**
+ * Groups: JARVIS stays silent unless someone @mentions it. Then it answers in the group, quoting
+ * the message. The whole group is one conversation in the dashboard.
+ */
+async function handleGroup(msg: WAMessage, type: string, ctx: HandlerContext) {
+  const groupJid = msg.key.remoteJid!;
+  if (msg.key.fromMe || type !== "notify") return;
+  const ids = (ctx.botIds?.() ?? []).filter(Boolean);
+  if (ids.length === 0) return;
+  const mentioned = mentionedJids(msg.message).some((j) => ids.includes(userPart(j)));
+  if (!mentioned) return;
+
+  const mediaInfo = ctx.media ? detectMedia(msg.message) : null;
+  const text = stripMentions(extractText(msg.message) ?? "", ids);
+  const groupName = (await ctx.groupName?.(groupJid).catch(() => "")) || "WhatsApp group";
+  const sender = msg.pushName || userPart((msg.key as { participantAlt?: string }).participantAlt ?? msg.key.participant ?? "someone");
+  const header = `[Group "${groupName}" — message from ${sender}]`;
+
+  await ctx.sock.readMessages([msg.key]).catch(() => undefined);
+  await ctx.sock.sendPresenceUpdate("composing", groupJid).catch(() => undefined);
+  try {
+    let media: IncomingMedia | undefined;
+    if (mediaInfo && ctx.media) {
+      const payload = await buildMediaPayload(msg, mediaInfo, ctx.media);
+      if ("tooLarge" in payload) {
+        await sendTracked(ctx, groupJid, TOO_LARGE_REPLY, msg);
+        return;
+      }
+      media = { ...payload, caption: payload.caption ? stripMentions(payload.caption, ids) || undefined : undefined };
+    }
+    const result = await ctx.web.incoming({
+      businessId: ctx.businessId,
+      from: groupJid,
+      name: groupName,
+      text: media ? header : `${header} ${text || "(mentioned you without a question)"}`,
+      media,
+    });
+    if (result.reply) await sendTracked(ctx, groupJid, result.reply, msg);
+    if (result.notify?.phone) await sendTracked(ctx, phoneToJid(result.notify.phone), result.notify.text);
+    ctx.logger.info({ businessId: ctx.businessId, group: groupJid, status: result.status }, "answered group mention");
+  } finally {
+    await ctx.sock.sendPresenceUpdate("paused", groupJid).catch(() => undefined);
   }
 }

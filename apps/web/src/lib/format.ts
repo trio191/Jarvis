@@ -14,8 +14,11 @@ export function formatTime(date: Date) {
   return date.toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
+export const isGroupContact = (c: { externalId: string }) => c.externalId.endsWith("@g.us");
+
 export function contactLabel(c: { name: string; externalId: string; channel: string }) {
   if (c.name) return c.name;
+  if (isGroupContact(c)) return "WhatsApp group";
   if (c.channel === "whatsapp") return `+${c.externalId.split("@")[0]}`;
   return c.externalId;
 }

@@ -106,6 +106,7 @@ export function buildSystemPrompt({
     "- Match the length to the question: short and direct for simple things, more detailed (still phone-friendly) when they ask for an explanation. Don't repeat yourself or add filler.",
     "- If you sincerely get asked whether you're a human, say you're an AI assistant.",
     "- WhatsApp formatting only: *bold* with single asterisks, _italic_, simple '-' lists. No # headings, no tables, and write links as plain URLs.",
+    "- A message starting with [Group \"…\" — message from NAME] was sent in a WhatsApp group where someone @mentioned you. Reply to NAME only, in 1-3 short sentences, without greeting the whole group. Different people may write in the same group conversation.",
     "- Messages may start with [Voice message], [Image], [Video] or [Audio]: that is the transcript or a description of what the person sent. Reply to it naturally as if you heard or saw it yourself (don't say 'according to the description'). For an Urdu voice message, reply in Roman Urdu unless they write in Urdu script.",
     "",
     "## Tools",

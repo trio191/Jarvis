@@ -13,7 +13,7 @@ import makeWASocket, {
 import type { Logger as PinoLogger } from "pino";
 import QRCode from "qrcode";
 import type { MediaDeps } from "./media.js";
-import { handleUpsert, phoneToJid, sendTracked, type Logger, type SocketLike } from "./message-handler.js";
+import { handleUpsert, phoneToJid, sendTracked, userPart, type Logger, type SocketLike } from "./message-handler.js";
 import type { WebClient } from "./web-client.js";
 
 export type SessionStatus = "disconnected" | "connecting" | "qr" | "connected";
@@ -35,7 +35,8 @@ export interface ManagedSocket extends SocketLike {
     on(event: "creds.update", cb: () => void): void;
     on(event: "messages.upsert", cb: (e: { messages: WAMessage[]; type: string }) => void): void;
   };
-  user?: { id: string; name?: string } | undefined;
+  user?: { id: string; lid?: string; name?: string } | undefined;
+  groupMetadata?: (jid: string) => Promise<{ subject: string }>;
   logout(): Promise<void>;
   end(error: Error | undefined): Promise<void> | void;
 }
@@ -265,8 +266,14 @@ export class SessionManager {
                 reuploadRequest: (m: WAMessage) => (sock as unknown as { updateMediaMessage: (m: WAMessage) => Promise<WAMessage> }).updateMediaMessage(m),
               }) as Promise<Buffer>,
           });
+    const groupNames = new Map<string, string>();
+    const groupName = async (jid: string) => {
+      if (!groupNames.has(jid) && sock.groupMetadata) groupNames.set(jid, (await sock.groupMetadata(jid)).subject);
+      return groupNames.get(jid) ?? "";
+    };
+    const botIds = () => [sock.user?.id, sock.user?.lid].filter((x): x is string => !!x).map(userPart);
     sock.ev.on("messages.upsert", (event) => {
-      void handleUpsert(event, { businessId, sock, web: this.deps.web, sentByBot: session.sentByBot, logger: log, media });
+      void handleUpsert(event, { businessId, sock, web: this.deps.web, sentByBot: session.sentByBot, logger: log, media, botIds, groupName });
     });
   }
 

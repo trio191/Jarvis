@@ -140,6 +140,26 @@ describe("AI failures and owner alerts", () => {
     expect(stored[1].note).toBe("Escalated: order");
   });
 
+  it("keeps the group header in front of a media message", async () => {
+    const { business } = await createBusiness();
+    const fake = new FakeLLM(() => "ok");
+    Object.assign(fake, { describeImages: async () => "A cricket bat." });
+    setLLM(fake);
+    try {
+      await incoming(
+        new Request("http://x/api/internal/incoming", {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-gateway-secret": "test-gateway-secret" },
+          body: JSON.stringify({ businessId: business.id, from: "120363@g.us", name: "Rao Family", text: '[Group "Rao Family" — message from Bilal]', media: { type: "image", caption: "kitne ka?", attachments: [{ kind: "image", mimeType: "image/jpeg", data: "AAAA" }] } }),
+        }),
+      );
+      const [stored] = await getDb().select().from(messages);
+      expect(stored.content).toBe('[Group "Rao Family" — message from Bilal]\n[Image]\nA cricket bat.\nCaption: kitne ka?');
+    } finally {
+      setLLM(undefined);
+    }
+  });
+
   it("handles a voice note end to end through the gateway endpoint", async () => {
     const { business } = await createBusiness();
     const fake = new FakeLLM((msgs) => `Got: ${msgs.at(-1)!.content.split("\n")[1]}`);

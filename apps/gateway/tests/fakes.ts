@@ -21,7 +21,7 @@ export class FakeWeb implements WebClient {
 let seq = 0;
 export class FakeSocket implements ManagedSocket {
   emitter = new EventEmitter();
-  sent: { jid: string; text: string; id: string }[] = [];
+  sent: { jid: string; text: string; id: string; quotedId?: string }[] = [];
   presence: string[] = [];
   read = 0;
   loggedOut = false;
@@ -33,9 +33,9 @@ export class FakeSocket implements ManagedSocket {
     },
   } as ManagedSocket["ev"];
 
-  async sendMessage(jid: string, content: { text: string }) {
+  async sendMessage(jid: string, content: { text: string }, options?: { quoted?: WAMessage }) {
     const id = `BOT${++seq}`;
-    this.sent.push({ jid, text: content.text, id });
+    this.sent.push({ jid, text: content.text, id, ...(options?.quoted ? { quotedId: options.quoted.key.id ?? "" } : {}) });
     return { key: { id } };
   }
   async sendPresenceUpdate(type: string) {

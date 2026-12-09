@@ -6,7 +6,7 @@ import { Badge, Button } from "@/components/ui";
 import { getDb } from "@/db";
 import { contacts, messages } from "@/db/schema";
 import { requireAccount } from "@/lib/auth";
-import { contactLabel, formatTime } from "@/lib/format";
+import { contactLabel, formatTime, isGroupContact } from "@/lib/format";
 import { markResolved, setContactPaused } from "../../actions";
 import { ReplyBox } from "./reply-box";
 
@@ -31,7 +31,11 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
           <div>
             <h1 className="text-lg font-semibold">{contactLabel(contact)}</h1>
             <p className="text-xs text-muted">
-              {contact.channel === "whatsapp" ? `WhatsApp · +${contact.externalId.split("@")[0]}` : `API · ${contact.externalId}`}
+              {contact.channel !== "whatsapp"
+                ? `API · ${contact.externalId}`
+                : isGroupContact(contact)
+                  ? "WhatsApp group · JARVIS replies only when @mentioned"
+                  : `WhatsApp · +${contact.externalId.split("@")[0]}`}
             </p>
           </div>
           {contact.botPaused && <Badge>Bot paused</Badge>}

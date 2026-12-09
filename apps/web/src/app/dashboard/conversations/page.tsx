@@ -5,7 +5,7 @@ import { Badge, EmptyState, PageHeader } from "@/components/ui";
 import { getDb } from "@/db";
 import { contacts } from "@/db/schema";
 import { requireAccount } from "@/lib/auth";
-import { contactLabel, timeAgo } from "@/lib/format";
+import { contactLabel, isGroupContact, timeAgo } from "@/lib/format";
 
 export default async function ConversationsPage({ searchParams }: { searchParams: Promise<{ filter?: string }> }) {
   const { business } = await requireAccount();
@@ -58,6 +58,7 @@ export default async function ConversationsPage({ searchParams }: { searchParams
                     <div className="flex items-center gap-2">
                       <p className="truncate font-medium">{contactLabel(c)}</p>
                       {c.channel === "api" && <Badge tone="blue">API</Badge>}
+                      {isGroupContact(c) && <Badge>Group</Badge>}
                     </div>
                     <p className="truncate text-sm text-muted">{lastMessage}</p>
                   </div>

@@ -20,7 +20,8 @@ export async function POST(req: Request) {
   try {
     const llm = getLLM();
     // Voice notes, images and videos become text first (transcript / description), then go through the normal engine.
-    const text = media ? await mediaToText(media, llm) : parsed.data.text;
+    // Text that comes with media (e.g. the group header) goes first.
+    const text = media ? [parsed.data.text.trim(), await mediaToText(media, llm)].filter(Boolean).join("\n") : parsed.data.text;
     const result = await handleIncomingMessage({ businessId, channel: "whatsapp", externalId: from, name, text }, { db: getDb(), llm });
     return NextResponse.json({
       reply: result.reply,
