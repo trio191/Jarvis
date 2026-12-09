@@ -15,6 +15,9 @@ Every owner signs up and gets a private workspace with its own WhatsApp connecti
 | **FAQs and products** | Exact answers and the **only** prices JARVIS may quote. Out-of-stock items are marked. For large catalogues, only the most relevant items go into the prompt. |
 | **Documents (RAG)** | Upload PDF, TXT, MD or CSV files, or paste text. Documents are split into overlapping chunks and indexed with PostgreSQL full-text search. For each message, the best-matching chunks are added to the prompt. |
 | **General AI assistant** | Talks like ChatGPT or Claude on any topic, in the customer's language. It doesn't greet first, returns a salam, introduces itself when asked, and only brings up the business when the customer does. |
+| **Voice, images and video** | Voice notes are transcribed with Whisper (`whisper-large-v3-turbo`). Photos and screenshots are described by a vision model (`qwen/qwen3.8-27b`, including the text in them). Videos are split by ffmpeg into the audio track and 3 frames. JARVIS replies in text. |
+| **Broadcast** | Paste numbers (03xx, +92, international) and a message. JARVIS checks each number is on WhatsApp and sends one by one with a random 4–9 s pause. Live progress, a stop button, and every sent message is logged in that customer's conversation. |
+| **Reliability** | If the main model is rate-limited or down, JARVIS switches to `openai/gpt-oss-20b`. If all models fail, the customer gets a short "please retry" message and the error is shown on that message in the dashboard. The owner is **not** alerted for AI errors, and only once per open issue for real escalations. |
 | **Tools (agent loop)** | `web_search` (live internet search through Groq's built-in browser search), `get_weather` (any city, via Open-Meteo, no key needed) and `escalate_to_owner`. Up to 4 tool rounds per message. |
 | **Guardrails** | Business facts only from the training, no invented prices or promises, prompt-injection resistance, WhatsApp-safe formatting, and a fallback message if the AI is down. |
 | **Escalation** | Orders, complaints and unknown questions are flagged as *Needs you*, and an alert is sent to the owner's WhatsApp number. |
@@ -54,7 +57,7 @@ The LLM sits behind a small `LLMClient` interface, so Groq can be swapped for Op
 
 ## Run it locally (macOS)
 
-Requirements: Node.js 20.18+, Docker Desktop (for Postgres) and a free [Groq API key](https://console.groq.com/keys).
+Requirements: Node.js 20.18+, Docker Desktop (for Postgres), `ffmpeg` for video messages (`brew install ffmpeg`) and a free [Groq API key](https://console.groq.com/keys).
 
 ```bash
 git clone https://github.com/trio191/jarvis.git && cd jarvis
@@ -82,10 +85,10 @@ createdb jarvis_test        # or: docker compose exec postgres createdb -U postg
 npm test
 ```
 
-There are **71 automated tests**:
+There are **104 automated tests**:
 
-- **Web (46):** prompt builder, chunking, retrieval against real Postgres, the engine with a fake LLM (history, RAG, tool loop, web search, weather, escalation, takeover, AI failure, tenant isolation), API routes, API keys, auth and PDF extraction.
-- **Gateway (25):** message handling (LIDs, groups, echoes, owner takeover), the session lifecycle (QR, reconnect, logout, QR expiry, watchdog, error reporting), and the HTTP API.
+- **Web (62):** prompt builder, chunking, retrieval against real Postgres, the engine with a fake LLM (history, RAG, tool loop, web search, weather, escalation, takeover, AI failure, tenant isolation), model fallback against a fake Groq server, voice/image handling and broadcasts, API routes, API keys, auth and PDF extraction.
+- **Gateway (42):** message handling (LIDs, groups, echoes, owner takeover), the session lifecycle (QR, reconnect, logout, QR expiry, watchdog, error reporting), media download and real ffmpeg video splitting, and the broadcast queue, and the HTTP API.
 
 CI runs all of them on every push (`.github/workflows/ci.yml`).
 

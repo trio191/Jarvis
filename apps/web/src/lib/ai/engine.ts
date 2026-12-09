@@ -128,6 +128,7 @@ export async function handleIncomingMessage(input: IncomingMessage, deps: Engine
   let reason = "";
   let promptTokens = 0;
   let completionTokens = 0;
+  let aiError = "";
   const toolCtx = {
     llm,
     fetchFn: deps.fetchFn,
@@ -155,14 +156,13 @@ export async function handleIncomingMessage(input: IncomingMessage, deps: Engine
     }
     if (!reply) {
       reply = business.fallbackMessage;
-      escalated = true;
-      reason ||= "Empty AI reply";
+      aiError = "Empty AI reply";
     }
   } catch (err) {
+    // An AI/provider problem is not the customer's problem: no owner alert, just a note in the dashboard.
     console.error("[jarvis] LLM call failed", err);
     reply = business.fallbackMessage;
-    escalated = true;
-    reason = "AI service unavailable";
+    aiError = `AI error: ${(err as Error).message ?? "unknown"}`.slice(0, 300);
   }
 
   await db.insert(messages).values({
@@ -171,6 +171,7 @@ export async function handleIncomingMessage(input: IncomingMessage, deps: Engine
     role: "assistant",
     content: reply,
     escalated,
+    note: aiError || (escalated ? `Escalated: ${reason}` : ""),
     promptTokens,
     completionTokens,
     latencyMs: Date.now() - started,
@@ -182,8 +183,10 @@ export async function handleIncomingMessage(input: IncomingMessage, deps: Engine
     await db.update(contacts).set({ needsAttention: true }).where(eq(contacts.id, contact.id));
   }
 
+  // Alert the owner once per open issue: if this chat is already flagged, don't message them again.
+  const alreadyFlagged = contact.needsAttention;
   const notify =
-    escalated && input.channel === "whatsapp" && business.escalationPhone.trim()
+    escalated && !alreadyFlagged && input.channel === "whatsapp" && business.escalationPhone.trim()
       ? {
           phone: business.escalationPhone.trim(),
           text: `🔔 JARVIS: ${input.name || contact.name || input.externalId.split("@")[0]} needs you.\nCustomer: "${text.slice(0, 300)}"\nReason: ${reason || "needs a human"}`,

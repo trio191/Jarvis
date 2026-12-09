@@ -1,5 +1,8 @@
 FROM node:22-slim
 
+# ffmpeg splits incoming videos into audio + frames for the AI.
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 ENV NODE_ENV=development
 

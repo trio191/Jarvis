@@ -139,6 +139,14 @@ describe("buildSystemPrompt", () => {
     expect(p).not.toMatch(/web_search:/);
   });
 
+  it("knows the salam etiquette and how to treat voice/image messages", () => {
+    expect(prompt).toContain("'Assalam o Alaikum' / 'Salam' / 'السلام علیکم' → reply 'Walaikum Assalam'");
+    expect(prompt).toContain("→ reply with the short form 'WS'");
+    expect(prompt).toMatch(/only answering a salam .* do NOT greet again/);
+    expect(prompt).toMatch(/\[Voice message\], \[Image\], \[Video\]/);
+    expect(prompt).toMatch(/escalate_to_owner: ONLY when/);
+  });
+
   it("asks for a human, friendly WhatsApp style and uses the customer's name", () => {
     const p = buildSystemPrompt({ business: profile, faqs: [], products: [], chunks: [], customerName: "Ayesha" });
     expect(p).toContain('The person\'s WhatsApp name is "Ayesha"');

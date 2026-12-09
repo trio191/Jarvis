@@ -72,6 +72,9 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
               <p className={`text-[11px] text-gray-500 ${m.role === "customer" ? "" : "text-right"}`}>
                 {m.role === "assistant" ? "JARVIS" : m.role === "owner" ? "You" : "Customer"} · {formatTime(m.createdAt)}
                 {m.escalated && <span className="ml-1 text-amber-700">· alerted you</span>}
+                {m.note && !m.escalated && (
+                  <span className={m.note.startsWith("AI error") ? "ml-1 text-red-600" : "ml-1"}>· {m.note}</span>
+                )}
               </p>
             </div>
           </div>

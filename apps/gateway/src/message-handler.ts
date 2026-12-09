@@ -1,5 +1,6 @@
 import type { WAMessage } from "baileys";
-import type { WebClient } from "./web-client.js";
+import { buildMediaPayload, detectMedia, type MediaDeps } from "./media.js";
+import type { IncomingMedia, WebClient } from "./web-client.js";
 
 /** The parts of a Baileys socket the handler needs — small enough to fake in tests. */
 export interface SocketLike {
@@ -23,7 +24,11 @@ export interface HandlerContext {
   logger: Logger;
   /** Our own sends can echo back before sendMessage() resolves; wait this long before calling it an owner message. */
   ownerEchoDelayMs?: number;
+  /** Downloads voice notes, images and videos. Without it, media messages are ignored. */
+  media?: MediaDeps;
 }
+
+const TOO_LARGE_REPLY = "Sorry, that file is too large for me to open. Could you send a shorter clip or type your question? 🙏";
 
 const USER_SUFFIX = "@s.whatsapp.net";
 
@@ -113,16 +118,28 @@ async function handleOne(msg: WAMessage, type: string, ctx: HandlerContext) {
   }
 
   // Only live messages — not history synced when the device links.
-  if (type !== "notify" || !text) return;
+  if (type !== "notify") return;
+  const mediaInfo = ctx.media ? detectMedia(msg.message) : null;
+  if (!text && !mediaInfo) return;
 
   await ctx.sock.readMessages([msg.key]).catch(() => undefined);
   await ctx.sock.sendPresenceUpdate("composing", jid).catch(() => undefined);
   try {
+    let media: IncomingMedia | undefined;
+    if (mediaInfo && ctx.media) {
+      const payload = await buildMediaPayload(msg, mediaInfo, ctx.media);
+      if ("tooLarge" in payload) {
+        await sendTracked(ctx, jid, TOO_LARGE_REPLY);
+        return;
+      }
+      media = payload;
+    }
     const result = await ctx.web.incoming({
       businessId: ctx.businessId,
       from: jid,
       name: msg.pushName ?? undefined,
-      text,
+      text: text ?? "",
+      media,
     });
     if (result.reply) await sendTracked(ctx, jid, result.reply);
     if (result.notify?.phone) await sendTracked(ctx, phoneToJid(result.notify.phone), result.notify.text);

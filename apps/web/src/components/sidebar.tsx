@@ -8,6 +8,7 @@ import {
   HelpCircle,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   MessagesSquare,
   Package,
   Settings,
@@ -24,6 +25,7 @@ const groups = [
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/dashboard/conversations", label: "Conversations", icon: MessagesSquare },
+      { href: "/dashboard/broadcast", label: "Broadcast", icon: Megaphone },
     ],
   },
   {

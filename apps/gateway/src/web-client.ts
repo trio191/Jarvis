@@ -1,10 +1,18 @@
 /** Talks to the dashboard app (apps/web), where the AI engine and training live. */
 
+export interface IncomingMedia {
+  type: "voice" | "audio" | "image" | "video";
+  caption?: string;
+  attachments: { kind: "audio" | "image"; mimeType: string; data: string }[];
+}
+
 export interface IncomingPayload {
   businessId: string;
   from: string;
   name?: string;
   text: string;
+  /** Voice note, audio, image or video (already split into audio + frames). */
+  media?: IncomingMedia;
 }
 
 export interface IncomingResponse {
@@ -13,9 +21,20 @@ export interface IncomingResponse {
   notify: { phone: string; text: string } | null;
 }
 
+export interface BroadcastUpdate {
+  businessId: string;
+  broadcastId: string;
+  recipientId?: string;
+  status?: "sent" | "failed" | "not_on_whatsapp";
+  error?: string;
+  jid?: string;
+  finished?: "done" | "stopped" | "failed";
+}
+
 export interface WebClient {
   incoming(payload: IncomingPayload): Promise<IncomingResponse>;
   ownerMessage(payload: { businessId: string; to: string; text: string }): Promise<void>;
+  broadcastUpdate?(update: BroadcastUpdate): Promise<void>;
 }
 
 export class HttpWebClient implements WebClient {
@@ -43,5 +62,9 @@ export class HttpWebClient implements WebClient {
 
   async ownerMessage(payload: { businessId: string; to: string; text: string }) {
     await this.post("/api/internal/owner-message", payload);
+  }
+
+  async broadcastUpdate(update: BroadcastUpdate) {
+    await this.post("/api/internal/broadcast", update);
   }
 }

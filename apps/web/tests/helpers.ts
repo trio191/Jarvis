@@ -4,7 +4,7 @@ import { businesses, users, type Business } from "@/db/schema";
 import type { ChatMessage, ChatResult, LLMClient, ToolCall, ToolDefinition } from "@/lib/ai/llm";
 
 export async function resetDb() {
-  await getDb().execute(sql`TRUNCATE users, businesses, faqs, products, documents, doc_chunks, contacts, messages CASCADE`);
+  await getDb().execute(sql`TRUNCATE users, businesses, faqs, products, documents, doc_chunks, contacts, messages, broadcasts, broadcast_recipients CASCADE`);
 }
 
 let n = 0;

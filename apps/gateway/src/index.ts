@@ -1,5 +1,6 @@
 import pino from "pino";
 import { loadConfig } from "./config.js";
+import { BroadcastRunner } from "./broadcast.js";
 import { buildServer } from "./server.js";
 import { SessionManager } from "./session-manager.js";
 import { HttpWebClient } from "./web-client.js";
@@ -7,13 +8,15 @@ import { HttpWebClient } from "./web-client.js";
 const config = loadConfig();
 const logger = pino({ level: config.logLevel });
 
-const manager = new SessionManager({
-  authDir: config.authDir,
-  web: new HttpWebClient(config.webUrl, config.secret),
+const web = new HttpWebClient(config.webUrl, config.secret);
+const manager = new SessionManager({ authDir: config.authDir, web, logger });
+const broadcasts = new BroadcastRunner({
+  getSession: (businessId) => manager.liveSession(businessId),
+  report: (update) => web.broadcastUpdate(update),
   logger,
 });
 
-const app = buildServer({ manager, secret: config.secret });
+const app = buildServer({ manager, secret: config.secret, broadcasts });
 
 async function listen() {
   try {

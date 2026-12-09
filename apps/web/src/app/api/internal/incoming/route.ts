@@ -3,6 +3,7 @@ import { getDb } from "@/db";
 import { safeEqual } from "@/lib/api-keys";
 import { BusinessNotFoundError, handleIncomingMessage } from "@/lib/ai/engine";
 import { getLLM } from "@/lib/ai/llm";
+import { mediaToText } from "@/lib/ai/media";
 import { firstError, incomingSchema } from "@/lib/validation";
 
 export const dynamic = "force-dynamic";
@@ -15,12 +16,12 @@ export async function POST(req: Request) {
   const parsed = incomingSchema.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: firstError(parsed.error) }, { status: 400 });
 
-  const { businessId, from, name, text } = parsed.data;
+  const { businessId, from, name, media } = parsed.data;
   try {
-    const result = await handleIncomingMessage(
-      { businessId, channel: "whatsapp", externalId: from, name, text },
-      { db: getDb(), llm: getLLM() },
-    );
+    const llm = getLLM();
+    // Voice notes, images and videos become text first (transcript / description), then go through the normal engine.
+    const text = media ? await mediaToText(media, llm) : parsed.data.text;
+    const result = await handleIncomingMessage({ businessId, channel: "whatsapp", externalId: from, name, text }, { db: getDb(), llm });
     return NextResponse.json({
       reply: result.reply,
       status: result.status,

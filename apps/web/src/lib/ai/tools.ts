@@ -5,7 +5,7 @@ import type { LLMClient, ToolCall, ToolDefinition } from "./llm";
 export const ESCALATE_TOOL: ToolDefinition = {
   name: "escalate_to_owner",
   description:
-    "Alert the business owner that this customer needs a human: they want to place or change an order, pay, complain, ask for a person, or ask about the business in a way the information you have can't answer. Do NOT use it for general questions, small talk, weather or web searches.",
+    "Alert the business owner that this customer needs a human. Use it ONLY when the person clearly wants to place or change an order, make a payment, complain, or explicitly asks to talk to a human/the owner, or asks a business-specific question you can't answer from the business information. Never use it for greetings, thanks, small talk, general questions, weather, web searches, or when you simply don't know something general.",
   parameters: {
     type: "object",
     properties: { reason: { type: "string", description: "One short line, e.g. 'Wants to order 2 bags'" } },

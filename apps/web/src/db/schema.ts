@@ -43,7 +43,7 @@ export const businesses = pgTable("businesses", {
   greeting: text("greeting").notNull().default(""),
   fallbackMessage: text("fallback_message")
     .notNull()
-    .default("Thank you for your message. Our team will get back to you shortly."),
+    .default("Sorry, I'm having a small technical issue right now. Please send your message again in a minute 🙏"),
   // ---- Settings ----
   botEnabled: boolean("bot_enabled").notNull().default(true),
   escalationPhone: text("escalation_phone").notNull().default(""),
@@ -166,12 +166,54 @@ export const messages = pgTable(
     promptTokens: integer("prompt_tokens").notNull().default(0),
     completionTokens: integer("completion_tokens").notNull().default(0),
     latencyMs: integer("latency_ms").notNull().default(0),
+    /** Internal note shown in the dashboard: escalation reason, AI error, "broadcast"… */
+    note: text("note").notNull().default(""),
     createdAt: createdAt(),
   },
   (t) => [
     index("messages_contact_created_idx").on(t.contactId, t.createdAt),
     index("messages_business_created_idx").on(t.businessId, t.createdAt),
   ],
+);
+
+export const broadcastStatus = pgEnum("broadcast_status", ["sending", "done", "stopped", "failed"]);
+
+/** A message the owner sends to a list of numbers, one by one, from their connected WhatsApp. */
+export const broadcasts = pgTable(
+  "broadcasts",
+  {
+    id: id(),
+    businessId: uuid("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    message: text("message").notNull(),
+    status: broadcastStatus("status").notNull().default("sending"),
+    total: integer("total").notNull().default(0),
+    error: text("error").notNull().default(""),
+    createdAt: createdAt(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [index("broadcasts_business_idx").on(t.businessId, t.createdAt)],
+);
+
+export const recipientStatus = pgEnum("recipient_status", ["pending", "sent", "failed", "not_on_whatsapp", "skipped"]);
+
+export const broadcastRecipients = pgTable(
+  "broadcast_recipients",
+  {
+    id: id(),
+    broadcastId: uuid("broadcast_id")
+      .notNull()
+      .references(() => broadcasts.id, { onDelete: "cascade" }),
+    businessId: uuid("business_id")
+      .notNull()
+      .references(() => businesses.id, { onDelete: "cascade" }),
+    phone: text("phone").notNull(),
+    status: recipientStatus("status").notNull().default("pending"),
+    error: text("error").notNull().default(""),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+  },
+  (t) => [index("broadcast_recipients_broadcast_idx").on(t.broadcastId)],
 );
 
 export type User = typeof users.$inferSelect;
@@ -182,3 +224,5 @@ export type Document = typeof documents.$inferSelect;
 export type Contact = typeof contacts.$inferSelect;
 export type Message = typeof messages.$inferSelect;
 export type Channel = (typeof channel.enumValues)[number];
+export type Broadcast = typeof broadcasts.$inferSelect;
+export type BroadcastRecipient = typeof broadcastRecipients.$inferSelect;

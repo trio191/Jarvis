@@ -4,6 +4,7 @@ import path from "node:path";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   useSqliteAuthState,
   type AuthenticationState,
@@ -11,6 +12,7 @@ import makeWASocket, {
 } from "baileys";
 import type { Logger as PinoLogger } from "pino";
 import QRCode from "qrcode";
+import type { MediaDeps } from "./media.js";
 import { handleUpsert, phoneToJid, sendTracked, type Logger, type SocketLike } from "./message-handler.js";
 import type { WebClient } from "./web-client.js";
 
@@ -27,6 +29,7 @@ export interface StatusView {
 
 /** Event surface used from the Baileys socket. */
 export interface ManagedSocket extends SocketLike {
+  onWhatsApp?: (...jids: string[]) => Promise<{ exists: unknown; jid: string }[] | undefined>;
   ev: {
     on(event: "connection.update", cb: (u: { connection?: string; qr?: string; lastDisconnect?: { error?: Error } }) => void): void;
     on(event: "creds.update", cb: () => void): void;
@@ -54,6 +57,8 @@ export interface SessionManagerDeps {
   reconnectDelayMs?: (attempt: number) => number;
   /** Give up if no QR / connection appears within this time. */
   connectTimeoutMs?: number;
+  /** Override media handling (tests). Defaults to downloading through Baileys. */
+  media?: MediaDeps | null;
 }
 
 interface Session {
@@ -249,9 +254,27 @@ export class SessionManager {
       }
     });
 
+    const media: MediaDeps | undefined =
+      this.deps.media === null
+        ? undefined
+        : (this.deps.media ?? {
+            download: (msg) =>
+              downloadMediaMessage(msg, "buffer", {}, {
+                logger: log as never,
+                // Asks WhatsApp to re-upload media whose download link has expired.
+                reuploadRequest: (m: WAMessage) => (sock as unknown as { updateMediaMessage: (m: WAMessage) => Promise<WAMessage> }).updateMediaMessage(m),
+              }) as Promise<Buffer>,
+          });
     sock.ev.on("messages.upsert", (event) => {
-      void handleUpsert(event, { businessId, sock, web: this.deps.web, sentByBot: session.sentByBot, logger: log });
+      void handleUpsert(event, { businessId, sock, web: this.deps.web, sentByBot: session.sentByBot, logger: log, media });
     });
+  }
+
+  /** The live socket + echo tracker of a connected business (used by broadcasts). */
+  liveSession(businessId: string) {
+    const session = this.sessions.get(businessId);
+    if (!session?.sock || session.status !== "connected") return null;
+    return { sock: session.sock, sentByBot: session.sentByBot };
   }
 
   /** Send a message from the dashboard (owner reply). */

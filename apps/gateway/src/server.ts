@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import Fastify from "fastify";
+import type { BroadcastJob, BroadcastRunner } from "./broadcast.js";
 import type { SessionManager } from "./session-manager.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -14,7 +15,17 @@ function safeEqual(a: string | undefined, b: string) {
 type Manager = Pick<SessionManager, "status" | "start" | "logout" | "send" | "list">;
 
 /** HTTP API used only by the dashboard backend, protected by a shared secret. */
-export function buildServer({ manager, secret, logger = false }: { manager: Manager; secret: string; logger?: boolean | object }) {
+export function buildServer({
+  manager,
+  secret,
+  broadcasts,
+  logger = false,
+}: {
+  manager: Manager;
+  secret: string;
+  broadcasts?: Pick<BroadcastRunner, "start" | "stop">;
+  logger?: boolean | object;
+}) {
   const app = Fastify({ logger, bodyLimit: 64 * 1024 });
 
   app.get("/health", async () => ({ ok: true, sessions: manager.list().length }));
@@ -49,6 +60,26 @@ export function buildServer({ manager, secret, logger = false }: { manager: Mana
     } catch (err) {
       return reply.code(409).send({ error: (err as Error).message });
     }
+  });
+
+  app.post<{ Params: { id: string }; Body: Partial<BroadcastJob> }>("/sessions/:id/broadcasts", async (req, reply) => {
+    if (!broadcasts) return reply.code(501).send({ error: "Broadcasts are not enabled" });
+    const { broadcastId, message, recipients } = req.body ?? {};
+    if (!broadcastId || !UUID.test(broadcastId) || !message?.trim() || !Array.isArray(recipients) || recipients.length === 0 || recipients.length > 500) {
+      return reply.code(400).send({ error: "broadcastId, message and 1–500 recipients are required" });
+    }
+    try {
+      // Runs in the background; progress is reported to the web app.
+      void broadcasts.start(req.params.id, { broadcastId, message: message.trim(), recipients });
+      return { ok: true };
+    } catch (err) {
+      return reply.code(409).send({ error: (err as Error).message });
+    }
+  });
+
+  app.post<{ Params: { id: string; bid: string } }>("/sessions/:id/broadcasts/:bid/stop", async (req, reply) => {
+    if (!broadcasts) return reply.code(501).send({ error: "Broadcasts are not enabled" });
+    return broadcasts.stop(req.params.bid) ? { ok: true } : reply.code(404).send({ error: "No running broadcast with that id" });
   });
 
   return app;

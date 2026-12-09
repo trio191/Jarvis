@@ -49,11 +49,25 @@ export const settingsSchema = z.object({
   takeoverMinutes: z.coerce.number().int().min(1).max(1440),
 });
 
+// ~30 MB of base64 in total: voice notes, photos and a few video frames.
+const MAX_MEDIA_BASE64 = 40_000_000;
+
 export const incomingSchema = z.object({
   businessId: z.string().uuid(),
   from: z.string().min(3).max(200),
   name: z.string().max(200).optional(),
-  text: z.string().max(4000),
+  text: z.string().max(4000).default(""),
+  media: z
+    .object({
+      type: z.enum(["voice", "audio", "image", "video"]),
+      caption: z.string().max(4000).optional(),
+      attachments: z
+        .array(z.object({ kind: z.enum(["audio", "image"]), mimeType: z.string().max(100), data: z.string().min(1) }))
+        .min(1)
+        .max(4)
+        .refine((a) => a.reduce((n, x) => n + x.data.length, 0) <= MAX_MEDIA_BASE64, "Media is too large"),
+    })
+    .optional(),
 });
 
 export const ownerMessageSchema = z.object({

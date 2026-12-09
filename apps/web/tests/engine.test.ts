@@ -111,7 +111,7 @@ describe("JARVIS engine", () => {
     expect(contact.needsAttention).toBe(true);
   });
 
-  it("falls back to the owner's message and escalates when the AI fails", async () => {
+  it("sends the owner's fallback message when the AI fails, without alerting anyone", async () => {
     const db = getDb();
     const { business } = await createBusiness({ fallbackMessage: "Team jald rabta karegi." });
     const llm = new FakeLLM(() => {
@@ -121,7 +121,7 @@ describe("JARVIS engine", () => {
       { businessId: business.id, channel: "whatsapp", externalId: JID, text: "Hello?" },
       { db, llm },
     );
-    expect(result).toMatchObject({ status: "replied", reply: "Team jald rabta karegi.", escalated: true, reason: "AI service unavailable" });
+    expect(result).toMatchObject({ status: "replied", reply: "Team jald rabta karegi.", escalated: false, notify: null });
   });
 
   it("stays silent when the bot is off, and when the owner has taken over the chat", async () => {

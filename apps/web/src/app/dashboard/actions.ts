@@ -7,7 +7,8 @@ import { businesses, contacts, documents, faqs, products } from "@/db/schema";
 import { generateApiKey } from "@/lib/api-keys";
 import { recordOwnerMessage } from "@/lib/ai/engine";
 import { requireAccount } from "@/lib/auth";
-import { sendWhatsAppMessage } from "@/lib/gateway";
+import { getSessionStatus, sendWhatsAppMessage, startGatewayBroadcast, stopGatewayBroadcast } from "@/lib/gateway";
+import { applyBroadcastUpdate, createBroadcast, MAX_BROADCAST_CHARS, MAX_RECIPIENTS, parseNumbers } from "@/lib/broadcast";
 import { extractText, saveDocument, UnsupportedFileError } from "@/lib/knowledge";
 import {
   faqSchema,
@@ -161,4 +162,43 @@ export async function sendOwnerReply(contactId: string, _prev: FormState, formDa
   await recordOwnerMessage(db, { businessId: business.id, channel: "whatsapp", externalId: contact.externalId, text });
   revalidatePath(`/dashboard/conversations/${contactId}`);
   return { ok: true, message: `Sent. JARVIS is paused here for ${business.takeoverMinutes} minutes.` };
+}
+
+/** Send one message to a list of numbers, one by one, from the business's WhatsApp. */
+export async function startBroadcast(_prev: FormState, formData: FormData): Promise<FormState> {
+  const { business } = await requireAccount();
+  const message = String(formData.get("message") ?? "").trim();
+  const { valid, invalid } = parseNumbers(String(formData.get("numbers") ?? ""));
+
+  if (!message) return { error: "Write the message to send" };
+  if (message.length > MAX_BROADCAST_CHARS) return { error: `Message is too long (max ${MAX_BROADCAST_CHARS} characters)` };
+  if (valid.length === 0) return { error: "Add at least one valid number, e.g. 03001234567 or +923001234567" };
+  if (valid.length > MAX_RECIPIENTS) return { error: `Max ${MAX_RECIPIENTS} numbers per broadcast (you added ${valid.length})` };
+
+  const wa = await getSessionStatus(business.id);
+  if (wa.status !== "connected") return { error: "Connect WhatsApp first (WhatsApp page), then send the broadcast." };
+
+  const db = getDb();
+  const { broadcast, recipients } = await createBroadcast(db, business.id, message, valid);
+  try {
+    await startGatewayBroadcast(business.id, { broadcastId: broadcast.id, message, recipients });
+  } catch (err) {
+    await applyBroadcastUpdate(db, { businessId: business.id, broadcastId: broadcast.id, finished: "failed", error: (err as Error).message });
+    revalidatePath("/dashboard/broadcast");
+    return { error: "Could not reach the WhatsApp gateway. Is it running?" };
+  }
+  revalidatePath("/dashboard/broadcast");
+  const skipped = invalid.length ? ` ${invalid.length} invalid number(s) skipped: ${invalid.slice(0, 5).join(", ")}${invalid.length > 5 ? "…" : ""}` : "";
+  return { ok: true, message: `Sending to ${valid.length} number(s), one by one.${skipped}` };
+}
+
+export async function stopBroadcast(broadcastId: string) {
+  const { business } = await requireAccount();
+  try {
+    await stopGatewayBroadcast(business.id, broadcastId);
+  } catch {
+    // Gateway gone (e.g. restarted): mark it stopped here so it doesn't look stuck.
+    await applyBroadcastUpdate(getDb(), { businessId: business.id, broadcastId, finished: "stopped" });
+  }
+  revalidatePath("/dashboard/broadcast");
 }

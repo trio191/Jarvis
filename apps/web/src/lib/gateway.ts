@@ -41,3 +41,15 @@ export const logoutSession = (businessId: string) =>
 
 export const sendWhatsAppMessage = (businessId: string, to: string, text: string) =>
   call<{ ok: true }>(`/sessions/${businessId}/send`, { method: "POST", body: JSON.stringify({ to, text }) });
+
+export interface BroadcastJob {
+  broadcastId: string;
+  message: string;
+  recipients: { id: string; phone: string }[];
+}
+
+export const startGatewayBroadcast = (businessId: string, job: BroadcastJob) =>
+  call<{ ok: true }>(`/sessions/${businessId}/broadcasts`, { method: "POST", body: JSON.stringify(job) });
+
+export const stopGatewayBroadcast = (businessId: string, broadcastId: string) =>
+  call<{ ok: true }>(`/sessions/${businessId}/broadcasts/${broadcastId}/stop`, { method: "POST", body: "{}" });
