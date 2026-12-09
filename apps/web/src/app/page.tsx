@@ -28,7 +28,7 @@ export default async function Home() {
 
         <section className="py-20 md:py-28">
           <p className="mb-4 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/70">
-            <span className="size-1.5 rounded-full bg-brand" /> Powered by Groq · Llama 3.3
+            <span className="size-1.5 rounded-full bg-brand" /> Powered by Groq · GPT-OSS 120B
           </p>
           <h1 className="max-w-3xl text-4xl font-semibold tracking-tight md:text-6xl">
             Your business on WhatsApp, answered in seconds.

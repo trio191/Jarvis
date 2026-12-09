@@ -103,6 +103,7 @@ export async function handleIncomingMessage(input: IncomingMessage, deps: Engine
     faqs: pickRelevant(allFaqs, text, (f) => `${f.question} ${f.answer}`, MAX_FAQS),
     products: pickRelevant(allProducts, text, (p) => `${p.name} ${p.description}`, MAX_PRODUCTS),
     chunks,
+    customerName: input.name || contact.name || undefined,
     now,
   });
 

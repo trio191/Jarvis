@@ -16,12 +16,24 @@ export interface LLMClient {
   chat(messages: ChatMessage[], opts?: { json?: boolean }): Promise<ChatResult>;
 }
 
+export const DEFAULT_MODEL = "openai/gpt-oss-120b";
+
+/**
+ * Extra request settings per model family. Reasoning models (gpt-oss, qwen3) "think" before
+ * answering and that thinking counts against the token limit, so keep it short and never return it.
+ */
+export function modelOptions(model: string) {
+  if (model.startsWith("openai/gpt-oss")) return { reasoning_effort: "low" as const, include_reasoning: false };
+  if (model.startsWith("qwen/qwen3")) return { reasoning_effort: "none" as const };
+  return {};
+}
+
 export class GroqClient implements LLMClient {
   private client: Groq;
 
   constructor(
     apiKey = process.env.GROQ_API_KEY,
-    private model = process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+    private model = process.env.GROQ_MODEL || DEFAULT_MODEL,
   ) {
     if (!apiKey) throw new Error("GROQ_API_KEY is not set");
     this.client = new Groq({ apiKey, maxRetries: 2, timeout: 30_000 });
@@ -32,8 +44,9 @@ export class GroqClient implements LLMClient {
       this.client.chat.completions.create({
         model: this.model,
         messages,
-        temperature: 0.3,
-        max_completion_tokens: 700,
+        temperature: 0.6,
+        max_completion_tokens: 2048,
+        ...modelOptions(this.model),
         ...(useJson ? { response_format: { type: "json_object" as const } } : {}),
       });
 

@@ -3,6 +3,7 @@ import { chunkText, cleanText } from "@/lib/ai/chunk";
 import { parseModelReply } from "@/lib/ai/parse";
 import { buildSystemPrompt, type TrainingProfile } from "@/lib/ai/prompt";
 import { buildTsQuery } from "@/lib/ai/retrieval";
+import { DEFAULT_MODEL, modelOptions } from "@/lib/ai/llm";
 import { pickRelevant, tokenize } from "@/lib/ai/text";
 
 const profile: TrainingProfile = {
@@ -92,10 +93,26 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("same language and script");
   });
 
+  it("asks for a human, friendly WhatsApp style and uses the customer's name", () => {
+    const p = buildSystemPrompt({ business: profile, faqs: [], products: [], chunks: [], customerName: "Ayesha" });
+    expect(p).toContain('The customer\'s WhatsApp name is "Ayesha"');
+    expect(p).toMatch(/Sound like a real person/);
+    expect(p).toMatch(/Reply to every message/);
+  });
+
   it("drops empty sections", () => {
     const bare = buildSystemPrompt({ business: { ...profile, hours: "", location: "" }, faqs: [], products: [], chunks: [] });
     expect(bare).not.toContain("## Opening hours");
     expect(bare).not.toContain("## FAQs");
+  });
+});
+
+describe("model options", () => {
+  it("defaults to a current Groq model and keeps reasoning short and hidden", () => {
+    expect(DEFAULT_MODEL).toBe("openai/gpt-oss-120b");
+    expect(modelOptions("openai/gpt-oss-120b")).toEqual({ reasoning_effort: "low", include_reasoning: false });
+    expect(modelOptions("qwen/qwen3.6-27b")).toEqual({ reasoning_effort: "none" });
+    expect(modelOptions("some-other-model")).toEqual({});
   });
 });
 

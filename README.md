@@ -1,6 +1,6 @@
 # JARVIS — WhatsApp AI assistant for businesses
 
-JARVIS is a multi-tenant SaaS that lets any business owner connect their WhatsApp number, train an AI assistant on their own business, and let it answer customers 24/7. It runs on Groq (Llama 3.3 70B).
+JARVIS is a multi-tenant SaaS that lets any business owner connect their WhatsApp number, train an AI assistant on their own business, and let it answer customers 24/7. It runs on Groq (GPT-OSS 120B by default; any Groq model can be set with `GROQ_MODEL`).
 
 Every owner signs up and gets a private workspace with its own WhatsApp connection, training, knowledge base, conversations and API key. One owner can never see or affect another's data.
 
@@ -32,7 +32,7 @@ flowchart LR
   WEB -- "reply + owner alert" --> GW
   O[Business owner] --> WEB["Web · Next.js 16<br/>dashboard + API + AI engine"]
   WEB --> DB[("PostgreSQL<br/>tenants · training · chunks · chats")]
-  WEB --> LLM["Groq · Llama 3.3 70B"]
+  WEB --> LLM["Groq · GPT-OSS 120B"]
   EXT[Website / n8n] -- "POST /api/v1/chat (API key)" --> WEB
 ```
 
@@ -80,9 +80,9 @@ createdb jarvis_test        # or: docker compose exec postgres createdb -U postg
 npm test
 ```
 
-There are **63 automated tests**:
+There are **65 automated tests**:
 
-- **Web (38):** prompt builder, chunking, retrieval against real Postgres, the engine with a fake LLM (history, RAG, escalation, takeover, AI failure, tenant isolation), API routes, API keys, auth and PDF extraction.
+- **Web (40):** prompt builder, chunking, retrieval against real Postgres, the engine with a fake LLM (history, RAG, escalation, takeover, AI failure, tenant isolation), API routes, API keys, auth and PDF extraction.
 - **Gateway (25):** message handling (LIDs, groups, echoes, owner takeover), the session lifecycle (QR, reconnect, logout, QR expiry, watchdog, error reporting), and the HTTP API.
 
 CI runs all of them on every push (`.github/workflows/ci.yml`).
