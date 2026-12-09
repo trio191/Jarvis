@@ -57,7 +57,7 @@ describe("SessionManager", () => {
     sockets[0].user = { id: "923001112223:5@s.whatsapp.net", name: "Rao Store" };
     sockets[0].emit("connection.update", { connection: "open" });
     await tick();
-    expect(manager.status(BIZ)).toEqual({ status: "connected", qr: null, phone: "923001112223", name: "Rao Store" });
+    expect(manager.status(BIZ)).toEqual({ status: "connected", qr: null, phone: "923001112223", name: "Rao Store", error: null });
 
     sockets[0].emit("messages.upsert", { type: "notify", messages: [waMessage({ text: "salam" })] });
     await tick();
@@ -116,13 +116,47 @@ describe("SessionManager", () => {
     expect(sockets).toHaveLength(2);
   });
 
-  it("gives up when the QR expires without a scan", async () => {
+  it("explains a network failure when no QR was ever shown", async () => {
     const { manager, sockets, tick } = await setup();
     await manager.start(BIZ);
     sockets[0].emit("connection.update", { connection: "close", lastDisconnect: { error: boom(DisconnectReason.timedOut) } });
     await tick();
+    expect(manager.status(BIZ).error).toMatch(/Could not reach WhatsApp/);
+  });
+
+  it("gives up when the QR expires without a scan", async () => {
+    const { manager, sockets, tick } = await setup();
+    await manager.start(BIZ);
+    sockets[0].emit("connection.update", { qr: "2@abc" });
+    await vi.waitFor(() => expect(manager.status(BIZ).status).toBe("qr"));
+    sockets[0].emit("connection.update", { connection: "close", lastDisconnect: { error: boom(DisconnectReason.timedOut) } });
+    await tick();
     expect(sockets).toHaveLength(1);
     expect(manager.status(BIZ).status).toBe("disconnected");
+    expect(manager.status(BIZ).error).toMatch(/QR code expired/);
+    // Trying again clears the old error.
+    await manager.start(BIZ);
+    expect(manager.status(BIZ).error).toBeNull();
+  });
+
+  it("gives up with a clear error when WhatsApp never answers (watchdog)", async () => {
+    const { manager, sockets } = await setup();
+    // @ts-expect-error — shorten the watchdog for the test
+    manager.deps.connectTimeoutMs = 50;
+    await manager.start(BIZ);
+    await vi.waitFor(() => expect(manager.status(BIZ).status).toBe("disconnected"), { timeout: 1000 });
+    expect(manager.status(BIZ).error).toMatch(/did not respond/);
+    expect(sockets[0].ended).toBe(true);
+  });
+
+  it("reports an error instead of hanging when the socket cannot be created", async () => {
+    const { manager } = await setup();
+    // @ts-expect-error — make socket creation fail
+    manager.deps.createSocket = async () => {
+      throw new Error("network down");
+    };
+    const status = await manager.start(BIZ);
+    expect(status).toMatchObject({ status: "disconnected", error: "Could not start WhatsApp: network down" });
   });
 
   it("removes the session when the owner logs out from their phone", async () => {
@@ -157,9 +191,9 @@ describe("gateway HTTP API", () => {
 
   function fakeManager() {
     return {
-      status: vi.fn(() => ({ status: "disconnected" as const, qr: null, phone: null, name: null })),
-      start: vi.fn(async () => ({ status: "connecting" as const, qr: null, phone: null, name: null })),
-      logout: vi.fn(async () => ({ status: "disconnected" as const, qr: null, phone: null, name: null })),
+      status: vi.fn(() => ({ status: "disconnected" as const, qr: null, phone: null, name: null, error: null })),
+      start: vi.fn(async () => ({ status: "connecting" as const, qr: null, phone: null, name: null, error: null })),
+      logout: vi.fn(async () => ({ status: "disconnected" as const, qr: null, phone: null, name: null, error: null })),
       send: vi.fn(async () => {}),
       list: vi.fn(() => []),
     };

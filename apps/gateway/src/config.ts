@@ -10,7 +10,8 @@ function required(name: string): string {
 export function loadConfig() {
   return {
     port: Number(process.env.PORT ?? 4000),
-    host: process.env.HOST ?? "0.0.0.0",
+    // "::" accepts both IPv6 and IPv4, so http://localhost works however Node resolves it.
+    host: process.env.HOST ?? "::",
     secret: required("GATEWAY_SECRET"),
     webUrl: required("WEB_URL").replace(/\/$/, ""),
     authDir: path.resolve(process.env.AUTH_DIR ?? "./auth_sessions"),

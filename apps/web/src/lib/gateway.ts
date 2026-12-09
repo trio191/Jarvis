@@ -7,6 +7,8 @@ export interface SessionStatus {
   qr?: string | null;
   phone?: string | null;
   name?: string | null;
+  /** Why the last connection attempt failed (QR expired, no response from WhatsApp…). */
+  error?: string | null;
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {

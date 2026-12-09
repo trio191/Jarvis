@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Loader2, LogOut, QrCode, Smartphone, WifiOff } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, LogOut, QrCode, Smartphone, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Button, Card } from "@/components/ui";
 import type { SessionStatus } from "@/lib/gateway";
@@ -68,7 +68,7 @@ export function WhatsAppPanel() {
         {(state.status === "connecting" || (state.status === "qr" && !state.qr)) && (
           <div className="flex flex-col items-center py-16 text-muted">
             <Loader2 className="size-8 animate-spin" />
-            <p className="mt-3 text-sm">Preparing a secure connection…</p>
+            <p className="mt-3 text-sm">Preparing a secure connection… this can take up to 30 seconds.</p>
           </div>
         )}
 
@@ -77,8 +77,13 @@ export function WhatsAppPanel() {
             <div className="rounded-full bg-brand-soft p-4 text-brand-dark"><QrCode className="size-8" /></div>
             <h2 className="mt-4 text-lg font-semibold">Connect your WhatsApp</h2>
             <p className="mt-1 max-w-sm text-sm text-muted">You will see a QR code. Scan it from your phone, the same way you open WhatsApp Web.</p>
+            {state.error && (
+              <p className="mt-4 flex max-w-md items-start gap-2 rounded-lg bg-red-50 px-3 py-2 text-left text-sm text-red-700">
+                <AlertTriangle className="mt-0.5 size-4 shrink-0" /> {state.error}
+              </p>
+            )}
             <Button className="mt-6" onClick={() => act("connect")} disabled={busy}>
-              {busy && <Loader2 className="size-4 animate-spin" />} Generate QR code
+              {busy && <Loader2 className="size-4 animate-spin" />} {state.error ? "Try again" : "Generate QR code"}
             </Button>
           </div>
         )}

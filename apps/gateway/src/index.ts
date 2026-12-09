@@ -15,14 +15,26 @@ const manager = new SessionManager({
 
 const app = buildServer({ manager, secret: config.secret });
 
+async function listen() {
+  try {
+    await app.listen({ port: config.port, host: config.host });
+  } catch (err) {
+    // Machines without IPv6 can't bind "::" — fall back to IPv4 only.
+    if ((err as NodeJS.ErrnoException).code !== "EAFNOSUPPORT" || config.host !== "::") throw err;
+    logger.warn("IPv6 not available, listening on IPv4 only");
+    await app.listen({ port: config.port, host: "0.0.0.0" });
+  }
+}
+
 async function main() {
-  await app.listen({ port: config.port, host: config.host });
+  await listen();
   logger.info(`JARVIS WhatsApp gateway listening on :${config.port} → ${config.webUrl}`);
   await manager.restoreAll();
 }
 
 async function shutdown(signal: string) {
   logger.info({ signal }, "shutting down");
+  setTimeout(() => process.exit(0), 3000).unref(); // never hang on exit
   await manager.shutdown();
   await app.close();
   process.exit(0);

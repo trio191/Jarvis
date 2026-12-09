@@ -20,6 +20,8 @@ export interface StatusView {
   qr: string | null;
   phone: string | null;
   name: string | null;
+  /** Why the last attempt failed, shown in the dashboard. */
+  error: string | null;
 }
 
 /** Event surface used from the Baileys socket. */
@@ -49,6 +51,8 @@ export interface SessionManagerDeps {
   /** Injected in tests; defaults to Baileys' SQLite auth store (one file per business). */
   openAuth?: (businessId: string) => Promise<AuthStore>;
   reconnectDelayMs?: (attempt: number) => number;
+  /** Give up if no QR / connection appears within this time. */
+  connectTimeoutMs?: number;
 }
 
 interface Session {
@@ -59,6 +63,14 @@ interface Session {
   attempts: number;
   stopping: boolean;
   sentByBot: Set<string>;
+  watchdog?: NodeJS.Timeout;
+}
+
+const VERSION_TIMEOUT_MS = 6000;
+
+/** Resolve with `fallback` if the promise takes too long (Baileys' version fetch has no timeout of its own). */
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([promise, new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms).unref())]);
 }
 
 const statusCode = (err: unknown) => (err as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
@@ -66,6 +78,7 @@ const statusCode = (err: unknown) => (err as { output?: { statusCode?: number } 
 /** Keeps one WhatsApp connection per business alive and routes their messages to the AI engine. */
 export class SessionManager {
   private sessions = new Map<string, Session>();
+  private lastErrors = new Map<string, string>();
   private version: Promise<[number, number, number] | undefined> | undefined;
 
   constructor(private deps: SessionManagerDeps) {}
@@ -82,10 +95,17 @@ export class SessionManager {
 
   private async createSocket(auth: AuthenticationState, businessId: string): Promise<ManagedSocket> {
     if (this.deps.createSocket) return this.deps.createSocket(auth, businessId);
-    this.version ??= fetchLatestBaileysVersion()
-      .then((v) => v.version as [number, number, number])
-      .catch(() => undefined);
+    // Fetched from raw.githubusercontent.com, which can hang on some networks. On timeout or
+    // failure we fall back to the version bundled with Baileys.
+    this.version ??= withTimeout(
+      fetchLatestBaileysVersion()
+        .then((v) => v.version as [number, number, number])
+        .catch(() => undefined),
+      VERSION_TIMEOUT_MS,
+      undefined,
+    );
     const version = await this.version;
+    this.deps.logger.info({ businessId, version: version?.join(".") ?? "bundled default" }, "creating whatsapp socket");
     const logger = (this.deps.logger.child?.({ businessId, module: "baileys" }) ?? this.deps.logger) as PinoLogger;
     return makeWASocket({
       auth,
@@ -99,9 +119,9 @@ export class SessionManager {
 
   status(businessId: string): StatusView {
     const s = this.sessions.get(businessId);
-    if (!s) return { status: "disconnected", qr: null, phone: null, name: null };
+    if (!s) return { status: "disconnected", qr: null, phone: null, name: null, error: this.lastErrors.get(businessId) ?? null };
     const phone = s.status === "connected" ? (s.sock?.user?.id.split(":")[0].split("@")[0] ?? null) : null;
-    return { status: s.status, qr: s.status === "qr" ? s.qr : null, phone, name: s.sock?.user?.name ?? null };
+    return { status: s.status, qr: s.status === "qr" ? s.qr : null, phone, name: s.sock?.user?.name ?? null, error: null };
   }
 
   list() {
@@ -123,17 +143,43 @@ export class SessionManager {
     };
     session.status = "connecting";
     session.stopping = false;
+    this.lastErrors.delete(businessId);
     this.sessions.set(businessId, session);
-    await this.connect(businessId, session);
+    this.deps.logger.info({ businessId }, "starting whatsapp session");
+    try {
+      await this.connect(businessId, session);
+    } catch (err) {
+      this.deps.logger.error({ err, businessId }, "could not start whatsapp session");
+      await this.fail(businessId, `Could not start WhatsApp: ${(err as Error).message}`);
+    }
     return this.status(businessId);
+  }
+
+  /** Stop a session that never logged in and remember why, for the dashboard. */
+  private async fail(businessId: string, reason: string) {
+    await this.destroy(businessId);
+    this.lastErrors.set(businessId, reason);
+  }
+
+  private armWatchdog(businessId: string, session: Session) {
+    clearTimeout(session.watchdog);
+    const ms = this.deps.connectTimeoutMs ?? 45_000;
+    session.watchdog = setTimeout(() => {
+      if (this.sessions.get(businessId) !== session || session.status !== "connecting") return;
+      this.deps.logger.warn({ businessId, ms }, "no QR or connection from WhatsApp in time");
+      void this.fail(businessId, "WhatsApp did not respond. Check your internet connection (or VPN / firewall) and try again.");
+    }, ms);
+    session.watchdog.unref?.();
   }
 
   private async connect(businessId: string, session: Session) {
     session.auth ??= await this.openAuth(businessId);
     const auth = session.auth;
+    this.armWatchdog(businessId, session);
     const sock = await this.createSocket(auth.state, businessId);
     session.sock = sock;
     const log = this.deps.logger;
+    log.info({ businessId }, "socket created — waiting for QR or login");
 
     sock.ev.on("creds.update", () => void auth.saveCreds());
 
@@ -143,11 +189,14 @@ export class SessionManager {
         const image = await QRCode.toDataURL(update.qr, { margin: 1, width: 320 });
         // The socket may have connected or been replaced while the image was rendering.
         if (session.sock === sock && session.status !== "connected") {
+          clearTimeout(session.watchdog);
           session.qr = image;
           session.status = "qr";
+          log.info({ businessId }, "QR ready — scan it from the dashboard");
         }
       }
       if (update.connection === "open") {
+        clearTimeout(session.watchdog);
         session.status = "connected";
         session.qr = null;
         session.attempts = 0;
@@ -164,8 +213,17 @@ export class SessionManager {
         }
         // A login that was never completed (QR expired) waits for the owner to click Connect again.
         if (!auth.state.creds.registered && code !== DisconnectReason.restartRequired) {
-          log.info({ businessId, code }, "QR not scanned in time");
-          await this.destroy(businessId);
+          log.info({ businessId, code, err: update.lastDisconnect?.error?.message }, "login not completed");
+          // WhatsApp uses the same code (408) for "QR expired" and "could not connect at all".
+          const qrWasShown = session.qr !== null;
+          await this.fail(
+            businessId,
+            qrWasShown && code === DisconnectReason.timedOut
+              ? "The QR code expired before it was scanned. Click Generate QR code to try again."
+              : qrWasShown
+                ? `WhatsApp closed the connection (${update.lastDisconnect?.error?.message ?? `code ${code ?? "unknown"}`}). Try again.`
+                : `Could not reach WhatsApp (${update.lastDisconnect?.error?.message ?? `code ${code ?? "unknown"}`}). Check your internet connection, VPN or firewall and try again.`,
+          );
           return;
         }
         session.status = "connecting";
@@ -207,6 +265,7 @@ export class SessionManager {
     const session = this.sessions.get(businessId);
     if (session) {
       session.stopping = true;
+      clearTimeout(session.watchdog);
       try {
         await session.sock?.end(undefined);
       } catch {
@@ -245,6 +304,7 @@ export class SessionManager {
   async shutdown() {
     for (const [, session] of this.sessions) {
       session.stopping = true;
+      clearTimeout(session.watchdog);
       try {
         await session.sock?.end(undefined);
       } catch {
