@@ -4,7 +4,7 @@ import { getDb } from "@/db";
 import { businesses, contacts, faqs, messages, products } from "@/db/schema";
 import { getUsageStats, handleIncomingMessage, recordOwnerMessage } from "@/lib/ai/engine";
 import { saveDocument } from "@/lib/knowledge";
-import { createBusiness, FakeLLM, resetDb } from "./helpers";
+import { createBusiness, FakeLLM, resetDb, toolCall } from "./helpers";
 
 const JID = "923001234567@s.whatsapp.net";
 
@@ -16,14 +16,15 @@ describe("JARVIS engine", () => {
     const { business } = await createBusiness({ name: "Rao Electronics", instructions: "Recommend the 1 year warranty." });
     await db.insert(products).values({ businessId: business.id, name: "Dawlance Fridge", price: "Rs 95,000" });
     await db.insert(faqs).values({ businessId: business.id, question: "Warranty?", answer: "1 year official warranty." });
-    const llm = new FakeLLM(() => JSON.stringify({ reply: "Dawlance Fridge Rs 95,000 ka hai.", escalate: false, reason: "" }));
+    const llm = new FakeLLM(() => "Dawlance Fridge **Rs 95,000** ka hai.");
 
     const result = await handleIncomingMessage(
       { businessId: business.id, channel: "whatsapp", externalId: JID, name: "Ali", text: "Fridge ki price kya hai?" },
       { db, llm },
     );
 
-    expect(result).toMatchObject({ status: "replied", reply: "Dawlance Fridge Rs 95,000 ka hai.", escalated: false, notify: null });
+    // Markdown bold is converted to WhatsApp bold.
+    expect(result).toMatchObject({ status: "replied", reply: "Dawlance Fridge *Rs 95,000* ka hai.", escalated: false, notify: null });
     expect(llm.lastSystemPrompt).toContain("Dawlance Fridge — Price: Rs 95,000");
     expect(llm.lastSystemPrompt).toContain("1 year official warranty.");
     expect(llm.lastSystemPrompt).toContain("Recommend the 1 year warranty.");
@@ -39,7 +40,7 @@ describe("JARVIS engine", () => {
   it("sends conversation history to the model in order", async () => {
     const db = getDb();
     const { business } = await createBusiness();
-    const llm = new FakeLLM((msgs) => JSON.stringify({ reply: `reply ${msgs.length}`, escalate: false }));
+    const llm = new FakeLLM((msgs) => `reply ${msgs.length}`);
     const send = (text: string) =>
       handleIncomingMessage({ businessId: business.id, channel: "whatsapp", externalId: JID, text }, { db, llm });
 
@@ -91,7 +92,9 @@ describe("JARVIS engine", () => {
   it("escalates: flags the chat and builds an owner alert when a phone is set", async () => {
     const db = getDb();
     const { business } = await createBusiness({ escalationPhone: "923331112222" });
-    const llm = new FakeLLM(() => JSON.stringify({ reply: "Main team se confirm kar ke batata hoon.", escalate: true, reason: "Wants to place an order" }));
+    const llm = new FakeLLM((_m, round) =>
+      round === 0 ? { toolCalls: [toolCall("escalate_to_owner", { reason: "Wants to place an order" })] } : "Main team se confirm kar ke batata hoon.",
+    );
 
     const result = await handleIncomingMessage(
       { businessId: business.id, channel: "whatsapp", externalId: JID, name: "Sara", text: "2 bags order karna hai" },
@@ -99,6 +102,7 @@ describe("JARVIS engine", () => {
     );
     expect(result.status).toBe("replied");
     if (result.status !== "replied") return;
+    expect(result.reply).toBe("Main team se confirm kar ke batata hoon.");
     expect(result.escalated).toBe(true);
     expect(result.notify?.phone).toBe("923331112222");
     expect(result.notify?.text).toContain("Sara");
@@ -148,15 +152,80 @@ describe("JARVIS engine", () => {
     expect(llm.calls[0].some((m) => m.content === "Main khud baat karta hoon")).toBe(true);
   });
 
+  it("searches the web when the model asks, and feeds the result back before answering", async () => {
+    const db = getDb();
+    const { business } = await createBusiness();
+    const llm = new FakeLLM((msgs, round) => {
+      if (round === 0) return { toolCalls: [toolCall("web_search", { query: "Pakistan vs India match result" })] };
+      const tool = msgs.at(-1)!;
+      return `Search ke mutabiq: ${tool.content.split(":")[1].trim()}`;
+    });
+    const result = await handleIncomingMessage(
+      { businessId: business.id, channel: "whatsapp", externalId: JID, text: "google kar ke batao kal ka match kaun jeeta?" },
+      { db, llm },
+    );
+    expect(llm.searches).toEqual(["Pakistan vs India match result"]);
+    expect(result).toMatchObject({ status: "replied", escalated: false });
+    if (result.status === "replied") expect(result.reply).toContain("Pakistan won by 5 wickets");
+    // The second model call saw the assistant tool call and the tool result.
+    const second = llm.calls[1];
+    expect(second.at(-2)).toMatchObject({ role: "assistant", toolCalls: [{ name: "web_search" }] });
+    expect(second.at(-1)).toMatchObject({ role: "tool", toolCallId: "call_web_search" });
+    // Only the final answer is stored, with tokens from both calls.
+    const stored = await db.select().from(messages).orderBy(messages.createdAt);
+    expect(stored.map((m) => m.role)).toEqual(["customer", "assistant"]);
+    expect(stored[1].promptTokens).toBe(240);
+  });
+
+  it("answers the weather with the weather tool", async () => {
+    const db = getDb();
+    const { business } = await createBusiness();
+    const fetchFn = (async (url: string | URL | Request) =>
+      new Response(
+        JSON.stringify(
+          String(url).includes("geocoding")
+            ? { results: [{ name: "Karachi", country: "Pakistan", latitude: 24.9, longitude: 67, population: 1 }] }
+            : {
+                current: { temperature_2m: 27, apparent_temperature: 29, relative_humidity_2m: 55, weather_code: 1, wind_speed_10m: 12, time: "2026-12-09T15:00" },
+                daily: { time: ["2026-12-09"], weather_code: [1], temperature_2m_max: [28], temperature_2m_min: [17], precipitation_probability_max: [0] },
+              },
+        ),
+      )) as unknown as typeof fetch;
+    const llm = new FakeLLM((msgs, round) => (round === 0 ? { toolCalls: [toolCall("get_weather", { city: "Karachi" })] } : msgs.at(-1)!.content.split("\n")[1]));
+    const result = await handleIncomingMessage({ businessId: business.id, channel: "whatsapp", externalId: JID, text: "Karachi ka mausam?" }, { db, llm, fetchFn });
+    if (result.status === "replied") expect(result.reply).toBe("Now: 27°C (feels like 29°C), mainly clear, humidity 55%, wind 12 km/h.");
+    expect(llm.toolsSeen[0].map((t) => t.name).sort()).toEqual(["escalate_to_owner", "get_weather", "web_search"]);
+  });
+
+  it("stops looping on tools and forces a final answer", async () => {
+    const db = getDb();
+    const { business } = await createBusiness();
+    const llm = new FakeLLM((_m, round) => (round < 10 ? { content: "", toolCalls: [toolCall("web_search", { query: `q${round}` }, `c${round}`)] } : "never"));
+    const result = await handleIncomingMessage({ businessId: business.id, channel: "whatsapp", externalId: JID, text: "loop" }, { db, llm });
+    // 4 rounds with tools, then one call without tools.
+    expect(llm.calls).toHaveLength(5);
+    expect(llm.toolsSeen.at(-1)).toEqual([]);
+    expect(result.status).toBe("replied");
+  });
+
+  it("offers no web_search tool when the LLM can't search", async () => {
+    const db = getDb();
+    const { business } = await createBusiness();
+    const llm = new FakeLLM(() => "hi", false);
+    await handleIncomingMessage({ businessId: business.id, channel: "whatsapp", externalId: JID, text: "hello" }, { db, llm });
+    expect(llm.toolsSeen[0].map((t) => t.name)).not.toContain("web_search");
+    expect(llm.lastSystemPrompt).not.toMatch(/web_search:/);
+  });
+
   it("does not flag playground test chats or count them as customers", async () => {
     const db = getDb();
     const { business } = await createBusiness();
-    const llm = new FakeLLM(() => JSON.stringify({ reply: "Will confirm", escalate: true, reason: "order" }));
+    const llm = new FakeLLM((_m, round) => (round === 0 ? { toolCalls: [toolCall("escalate_to_owner", { reason: "order" })] } : "Will confirm"));
     await handleIncomingMessage({ businessId: business.id, channel: "playground", externalId: "pg-1", text: "order" }, { db, llm });
     const [contact] = await db.select().from(contacts);
     expect(contact.needsAttention).toBe(false);
     const stats = await getUsageStats(db, business.id, new Date(Date.now() - 60_000));
-    expect(stats).toMatchObject({ customer_messages: 0, escalations: 0, tokens: 150 });
+    expect(stats).toMatchObject({ customer_messages: 0, escalations: 0, tokens: 300 });
   });
 
   it("reports usage stats", async () => {

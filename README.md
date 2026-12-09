@@ -14,7 +14,9 @@ Every owner signs up and gets a private workspace with its own WhatsApp connecti
 | **Training** | Business description, location, hours, tone, reply language (auto / English / Urdu / Roman Urdu), instructions, always-do and never-do rules, greeting and a fallback message. |
 | **FAQs and products** | Exact answers and the **only** prices JARVIS may quote. Out-of-stock items are marked. For large catalogues, only the most relevant items go into the prompt. |
 | **Documents (RAG)** | Upload PDF, TXT, MD or CSV files, or paste text. Documents are split into overlapping chunks and indexed with PostgreSQL full-text search. For each message, the best-matching chunks are added to the prompt. |
-| **Guardrails** | JSON output (`reply`, `escalate`, `reason`), no invented prices or promises, prompt-injection resistance, and a fallback message if the AI is down. |
+| **General AI assistant** | Talks like ChatGPT or Claude on any topic, in the customer's language. It doesn't greet first, returns a salam, introduces itself when asked, and only brings up the business when the customer does. |
+| **Tools (agent loop)** | `web_search` (live internet search through Groq's built-in browser search), `get_weather` (any city, via Open-Meteo, no key needed) and `escalate_to_owner`. Up to 4 tool rounds per message. |
+| **Guardrails** | Business facts only from the training, no invented prices or promises, prompt-injection resistance, WhatsApp-safe formatting, and a fallback message if the AI is down. |
 | **Escalation** | Orders, complaints and unknown questions are flagged as *Needs you*, and an alert is sent to the owner's WhatsApp number. |
 | **Owner takeover** | If the owner replies from their phone or the dashboard, JARVIS pauses in that chat for N minutes. It can also be paused or resumed per customer. |
 | **Test chat** | A playground that runs the same engine with the latest training, without sending anything on WhatsApp. |
@@ -45,7 +47,7 @@ flowchart LR
 2. Stay silent if the bot is off or the owner has taken over this chat.
 3. Load the last 12 messages, the business's FAQs and products (top-ranked if the list is long), and the 4 best document chunks.
 4. Build the system prompt from the owner's training plus the guardrails.
-5. Call Groq in JSON mode, with a plain-text retry if JSON validation fails, and parse `{reply, escalate, reason}`.
+5. Run the agent loop. Groq (`openai/gpt-oss-120b`) may call `web_search`, `get_weather` or `escalate_to_owner`; the results go back to the model until it answers (4 rounds max). The answer is then converted from Markdown to WhatsApp formatting.
 6. Store the reply with token usage and latency. If escalated, flag the chat and return an owner alert.
 
 The LLM sits behind a small `LLMClient` interface, so Groq can be swapped for OpenAI, or for a fake in tests.
@@ -80,9 +82,9 @@ createdb jarvis_test        # or: docker compose exec postgres createdb -U postg
 npm test
 ```
 
-There are **65 automated tests**:
+There are **71 automated tests**:
 
-- **Web (40):** prompt builder, chunking, retrieval against real Postgres, the engine with a fake LLM (history, RAG, escalation, takeover, AI failure, tenant isolation), API routes, API keys, auth and PDF extraction.
+- **Web (46):** prompt builder, chunking, retrieval against real Postgres, the engine with a fake LLM (history, RAG, tool loop, web search, weather, escalation, takeover, AI failure, tenant isolation), API routes, API keys, auth and PDF extraction.
 - **Gateway (25):** message handling (LIDs, groups, echoes, owner takeover), the session lifecycle (QR, reconnect, logout, QR expiry, watchdog, error reporting), and the HTTP API.
 
 CI runs all of them on every push (`.github/workflows/ci.yml`).

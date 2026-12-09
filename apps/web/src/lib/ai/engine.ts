@@ -2,12 +2,15 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { DB } from "@/db";
 import { businesses, contacts, faqs, messages, products, type Channel } from "@/db/schema";
 import type { ChatMessage, LLMClient } from "./llm";
-import { parseModelReply } from "./parse";
 import { buildSystemPrompt } from "./prompt";
 import { searchChunks } from "./retrieval";
 import { pickRelevant } from "./text";
+import { availableTools, runToolCall } from "./tools";
+import { toWhatsAppText } from "./whatsapp-format";
 
 export const HISTORY_LIMIT = 12;
+/** Max model ↔ tool round trips per message (e.g. search, then answer). */
+export const MAX_TOOL_ROUNDS = 4;
 const MAX_FAQS = 25;
 const MAX_PRODUCTS = 40;
 const MAX_MESSAGE_CHARS = 2000;
@@ -25,6 +28,8 @@ export interface EngineDeps {
   db: DB;
   llm: LLMClient;
   now?: () => Date;
+  /** Injected in tests for the weather tool. */
+  fetchFn?: typeof fetch;
 }
 
 export type EngineResult =
@@ -98,12 +103,14 @@ export async function handleIncomingMessage(input: IncomingMessage, deps: Engine
     searchChunks(db, business.id, text),
   ]);
 
+  const tools = availableTools(llm);
   const system = buildSystemPrompt({
     business,
     faqs: pickRelevant(allFaqs, text, (f) => `${f.question} ${f.answer}`, MAX_FAQS),
     products: pickRelevant(allProducts, text, (p) => `${p.name} ${p.description}`, MAX_PRODUCTS),
     chunks,
     customerName: input.name || contact.name || undefined,
+    tools: { webSearch: tools.some((t) => t.name === "web_search"), weather: true },
     now,
   });
 
@@ -116,19 +123,41 @@ export async function handleIncomingMessage(input: IncomingMessage, deps: Engine
   ];
 
   const started = Date.now();
-  let reply: string;
-  let escalated: boolean;
-  let reason: string;
+  let reply = "";
+  let escalated = false;
+  let reason = "";
   let promptTokens = 0;
   let completionTokens = 0;
+  const toolCtx = {
+    llm,
+    fetchFn: deps.fetchFn,
+    onEscalate: (why: string) => {
+      escalated = true;
+      reason = why;
+    },
+  };
+
   try {
-    const result = await llm.chat(chat, { json: true });
-    const parsed = parseModelReply(result.content);
-    reply = parsed.reply || business.fallbackMessage;
-    escalated = parsed.escalate || !parsed.reply;
-    reason = parsed.reason || (parsed.reply ? "" : "Empty AI reply");
-    promptTokens = result.promptTokens;
-    completionTokens = result.completionTokens;
+    // Agent loop: the model may call tools (search, weather, escalate) before giving its answer.
+    for (let round = 0; round <= MAX_TOOL_ROUNDS; round++) {
+      const lastRound = round === MAX_TOOL_ROUNDS;
+      const result = await llm.chat(chat, { tools: lastRound ? [] : tools });
+      promptTokens += result.promptTokens;
+      completionTokens += result.completionTokens;
+      if (result.toolCalls.length === 0 || lastRound) {
+        reply = toWhatsAppText(result.content);
+        break;
+      }
+      chat.push({ role: "assistant", content: result.content, toolCalls: result.toolCalls });
+      for (const call of result.toolCalls) {
+        chat.push({ role: "tool", toolCallId: call.id, content: await runToolCall(call, toolCtx) });
+      }
+    }
+    if (!reply) {
+      reply = business.fallbackMessage;
+      escalated = true;
+      reason ||= "Empty AI reply";
+    }
   } catch (err) {
     console.error("[jarvis] LLM call failed", err);
     reply = business.fallbackMessage;

@@ -17,7 +17,7 @@ const gw = { "x-gateway-secret": "test-gateway-secret" };
 describe("internal gateway endpoints", () => {
   beforeEach(async () => {
     await resetDb();
-    setLLM(new FakeLLM(() => JSON.stringify({ reply: "Walaikum salam! Kaise madad karun?", escalate: false, reason: "" })));
+    setLLM(new FakeLLM(() => "Walaikum salam! Kaise madad karun?"));
   });
   afterAll(() => setLLM(undefined));
 
@@ -60,7 +60,7 @@ describe("internal gateway endpoints", () => {
 describe("public chat API (per-business key)", () => {
   beforeEach(async () => {
     await resetDb();
-    setLLM(new FakeLLM((msgs) => JSON.stringify({ reply: msgs[0].content.includes('"Shop A"') ? "From A" : "From B", escalate: false })));
+    setLLM(new FakeLLM((msgs) => (msgs[0].content.includes('"Shop A"') ? "From A" : "From B")));
   });
   afterAll(() => setLLM(undefined));
 

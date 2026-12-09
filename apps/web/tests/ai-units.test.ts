@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { chunkText, cleanText } from "@/lib/ai/chunk";
-import { parseModelReply } from "@/lib/ai/parse";
+import { toWhatsAppText } from "@/lib/ai/whatsapp-format";
+import { describeWeatherCode, getWeather, runToolCall } from "@/lib/ai/tools";
+import { vi } from "vitest";
 import { buildSystemPrompt, type TrainingProfile } from "@/lib/ai/prompt";
 import { buildTsQuery } from "@/lib/ai/retrieval";
 import { DEFAULT_MODEL, modelOptions } from "@/lib/ai/llm";
@@ -49,16 +51,49 @@ describe("chunkText", () => {
   });
 });
 
-describe("parseModelReply", () => {
-  it("reads clean JSON", () => {
-    expect(parseModelReply('{"reply":"Hi!","escalate":false,"reason":""}')).toEqual({ reply: "Hi!", escalate: false, reason: "" });
+describe("toWhatsAppText", () => {
+  it("converts Markdown to WhatsApp formatting", () => {
+    expect(toWhatsAppText("## Steps\n**Bold** and __also__\n* one\n* two")).toBe("*Steps*\n*Bold* and *also*\n- one\n- two");
+    expect(toWhatsAppText("See [the article](https://raotool.com/x) or [https://a.com](https://a.com)")).toBe("See the article: https://raotool.com/x or https://a.com");
+    expect(toWhatsAppText("| City | Temp |\n|---|---|\n| Lahore | 18 |")).toBe("City — Temp\nLahore — 18");
+    expect(toWhatsAppText("<think>hmm</think>Hi!")).toBe("Hi!");
   });
-  it("reads JSON inside a code fence or prose", () => {
-    expect(parseModelReply('```json\n{"reply":"Price is Rs 2400","escalate":true,"reason":"order"}\n```').escalate).toBe(true);
-    expect(parseModelReply('Sure: {"reply":"Ok","escalate":"true"} thanks').escalate).toBe(true);
+});
+
+describe("tools", () => {
+  const geo = { results: [{ name: "Lahore", admin1: "Punjab", country: "Pakistan", latitude: 31.5, longitude: 74.3, population: 11000000 }, { name: "Lahore", country: "United States", latitude: 1, longitude: 1, population: 100 }] };
+  const forecast = {
+    current: { temperature_2m: 18.4, apparent_temperature: 17.2, relative_humidity_2m: 60, weather_code: 45, wind_speed_10m: 6.4, time: "2026-12-09T16:00" },
+    daily: { time: ["2026-12-09", "2026-12-10"], weather_code: [45, 0], temperature_2m_max: [21, 22], temperature_2m_min: [9, 10], precipitation_probability_max: [0, null] },
+  };
+  const fakeFetch = vi.fn(async (url: string | URL | Request) =>
+    new Response(JSON.stringify(String(url).includes("geocoding") ? geo : forecast)),
+  ) as unknown as typeof fetch;
+
+  it("gets weather for the most populous matching city", async () => {
+    const text = await getWeather("Lahore", fakeFetch);
+    expect(text).toContain("Weather for Lahore, Punjab, Pakistan");
+    expect(text).toContain("Now: 18°C (feels like 17°C), fog, humidity 60%, wind 6 km/h.");
+    expect(text).toContain("2026-12-10: clear sky, 10–22°C, rain chance 0%.");
+    expect(describeWeatherCode(999)).toBe("unknown conditions");
   });
-  it("falls back to plain text", () => {
-    expect(parseModelReply("Just a plain answer")).toEqual({ reply: "Just a plain answer", escalate: false, reason: "" });
+
+  it("reports an unknown city instead of failing", async () => {
+    const empty = vi.fn(async () => new Response("{}")) as unknown as typeof fetch;
+    expect(await getWeather("Xyzabc", empty)).toContain("Couldn't find a city");
+  });
+
+  it("runs tool calls safely, including bad arguments and failures", async () => {
+    let reason = "";
+    const llm = { chat: vi.fn(), searchWeb: vi.fn(async (q: string) => `results for ${q}`) };
+    const ctx = { llm, fetchFn: fakeFetch, onEscalate: (r: string) => (reason = r) };
+    expect(await runToolCall({ id: "1", name: "web_search", arguments: '{"query":"PSL final"}' }, ctx)).toBe("results for PSL final");
+    expect(await runToolCall({ id: "2", name: "escalate_to_owner", arguments: '{"reason":"order"}' }, ctx)).toMatch(/owner has been alerted/);
+    expect(reason).toBe("order");
+    expect(await runToolCall({ id: "3", name: "get_weather", arguments: "not json" }, ctx)).toBe("No city given.");
+    expect(await runToolCall({ id: "4", name: "nope", arguments: "{}" }, ctx)).toMatch(/Unknown tool/);
+    const broken = { ...ctx, fetchFn: (async () => { throw new Error("offline"); }) as unknown as typeof fetch };
+    expect(await runToolCall({ id: "5", name: "get_weather", arguments: '{"city":"Lahore"}' }, broken)).toMatch(/couldn't fetch that/);
   });
 });
 
@@ -87,23 +122,34 @@ describe("buildSystemPrompt", () => {
     expect(prompt).toContain("- Besan 1kg — Price: not listed — OUT OF STOCK");
   });
 
-  it("contains the guardrails and asks for JSON", () => {
-    expect(prompt).toMatch(/Never invent prices/);
-    expect(prompt).toMatch(/JSON object/);
+  it("behaves like a general assistant with business guardrails", () => {
+    expect(prompt).toMatch(/as capable and natural as ChatGPT or Claude/);
+    expect(prompt).toMatch(/Never invent or guess them/);
     expect(prompt).toContain("same language and script");
+    expect(prompt).toMatch(/Never start with a greeting or salam on your own/);
+    expect(prompt).toMatch(/Walaikum Assalam/);
+    expect(prompt).toMatch(/Don't mention Baba Mast Atta Chakki.*unless the person asks/);
+    expect(prompt).toMatch(/you're JARVIS, the AI assistant of Baba Mast Atta Chakki \(Fresh chakki atta mill in Sahiwal\.\)/);
+    expect(prompt).toMatch(/web_search:/);
+    expect(prompt).toMatch(/get_weather:/);
+  });
+
+  it("leaves out web search instructions when search is unavailable", () => {
+    const p = buildSystemPrompt({ business: profile, faqs: [], products: [], chunks: [], tools: { webSearch: false, weather: true } });
+    expect(p).not.toMatch(/web_search:/);
   });
 
   it("asks for a human, friendly WhatsApp style and uses the customer's name", () => {
     const p = buildSystemPrompt({ business: profile, faqs: [], products: [], chunks: [], customerName: "Ayesha" });
-    expect(p).toContain('The customer\'s WhatsApp name is "Ayesha"');
+    expect(p).toContain('The person\'s WhatsApp name is "Ayesha"');
     expect(p).toMatch(/Sound like a real person/);
-    expect(p).toMatch(/Reply to every message/);
+    expect(p).toMatch(/WhatsApp formatting only/);
   });
 
   it("drops empty sections", () => {
     const bare = buildSystemPrompt({ business: { ...profile, hours: "", location: "" }, faqs: [], products: [], chunks: [] });
-    expect(bare).not.toContain("## Opening hours");
-    expect(bare).not.toContain("## FAQs");
+    expect(bare).not.toContain("### Opening hours");
+    expect(bare).not.toContain("### FAQs");
   });
 });
 

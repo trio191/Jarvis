@@ -22,7 +22,8 @@ export class HttpWebClient implements WebClient {
   constructor(
     private baseUrl: string,
     private secret: string,
-    private timeoutMs = 45_000,
+    // Answers that use web search can take a while; WhatsApp shows "typing…" meanwhile.
+    private timeoutMs = 90_000,
   ) {}
 
   private async post<T>(path: string, body: unknown): Promise<T> {
