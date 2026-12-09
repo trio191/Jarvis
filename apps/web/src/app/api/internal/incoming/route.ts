@@ -1,0 +1,34 @@
+import { NextResponse } from "next/server";
+import { getDb } from "@/db";
+import { safeEqual } from "@/lib/api-keys";
+import { BusinessNotFoundError, handleIncomingMessage } from "@/lib/ai/engine";
+import { getLLM } from "@/lib/ai/llm";
+import { firstError, incomingSchema } from "@/lib/validation";
+
+export const dynamic = "force-dynamic";
+
+/** Called by the WhatsApp gateway for every incoming customer message. Returns what to send back. */
+export async function POST(req: Request) {
+  if (!safeEqual(req.headers.get("x-gateway-secret"), process.env.GATEWAY_SECRET)) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+  const parsed = incomingSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return NextResponse.json({ error: firstError(parsed.error) }, { status: 400 });
+
+  const { businessId, from, name, text } = parsed.data;
+  try {
+    const result = await handleIncomingMessage(
+      { businessId, channel: "whatsapp", externalId: from, name, text },
+      { db: getDb(), llm: getLLM() },
+    );
+    return NextResponse.json({
+      reply: result.reply,
+      status: result.status,
+      notify: result.status === "replied" ? result.notify : null,
+    });
+  } catch (err) {
+    if (err instanceof BusinessNotFoundError) return NextResponse.json({ error: err.message }, { status: 404 });
+    console.error("[jarvis] incoming failed", err);
+    return NextResponse.json({ error: "Internal error" }, { status: 500 });
+  }
+}
