@@ -1,4 +1,5 @@
 import { mkdir, readdir, rm } from "node:fs/promises";
+import Database from "better-sqlite3";
 import path from "node:path";
 import makeWASocket, {
   Browsers,
@@ -90,7 +91,17 @@ export class SessionManager {
   private async openAuth(businessId: string): Promise<AuthStore> {
     if (this.deps.openAuth) return this.deps.openAuth(businessId);
     await mkdir(this.deps.authDir, { recursive: true });
-    return useSqliteAuthState({ dbPath: this.dbPath(businessId) });
+    // Open the database here and hand it to Baileys. If Baileys imports better-sqlite3 itself, the
+    // import can fail when npm places the two packages in different node_modules folders (npm 12).
+    const db = new Database(this.dbPath(businessId));
+    const store = await useSqliteAuthState({ dbPath: this.dbPath(businessId), database: db });
+    return {
+      ...store,
+      close: () => {
+        store.close();
+        if (db.open) db.close();
+      },
+    };
   }
 
   private async createSocket(auth: AuthenticationState, businessId: string): Promise<ManagedSocket> {

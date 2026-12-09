@@ -185,6 +185,29 @@ describe("SessionManager", () => {
   });
 });
 
+describe("SessionManager with the real SQLite auth store", () => {
+  it("creates one session database per business and removes it on logout", async () => {
+    const authDir = await mkdtemp(path.join(tmpdir(), "jarvis-auth-"));
+    const sockets: FakeSocket[] = [];
+    const manager = new SessionManager({
+      authDir,
+      web: new FakeWeb(),
+      logger: silentLogger,
+      createSocket: async (auth) => {
+        expect(auth.creds.registered).toBe(false); // fresh login → QR flow
+        const s = new FakeSocket();
+        sockets.push(s);
+        return s;
+      },
+    });
+    await manager.start(BIZ);
+    const { readdir } = await import("node:fs/promises");
+    expect(await readdir(authDir)).toContain(`${BIZ}.db`);
+    await manager.logout(BIZ);
+    expect((await readdir(authDir)).filter((f) => f.startsWith(BIZ))).toEqual([]);
+  });
+});
+
 describe("gateway HTTP API", () => {
   const secret = "s3cret-value";
   const headers = { "x-gateway-secret": secret };

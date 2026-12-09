@@ -80,10 +80,10 @@ createdb jarvis_test        # or: docker compose exec postgres createdb -U postg
 npm test
 ```
 
-There are **62 automated tests**:
+There are **63 automated tests**:
 
 - **Web (38):** prompt builder, chunking, retrieval against real Postgres, the engine with a fake LLM (history, RAG, escalation, takeover, AI failure, tenant isolation), API routes, API keys, auth and PDF extraction.
-- **Gateway (24):** message handling (LIDs, groups, echoes, owner takeover), the session lifecycle (QR, reconnect, logout, QR expiry, watchdog, error reporting), and the HTTP API.
+- **Gateway (25):** message handling (LIDs, groups, echoes, owner takeover), the session lifecycle (QR, reconnect, logout, QR expiry, watchdog, error reporting), and the HTTP API.
 
 CI runs all of them on every push (`.github/workflows/ci.yml`).
 
