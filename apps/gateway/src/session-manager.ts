@@ -271,7 +271,13 @@ export class SessionManager {
       if (!groupNames.has(jid) && sock.groupMetadata) groupNames.set(jid, (await sock.groupMetadata(jid)).subject);
       return groupNames.get(jid) ?? "";
     };
-    const botIds = () => [sock.user?.id, sock.user?.lid].filter((x): x is string => !!x).map(userPart);
+    // Our own ids: phone-number JID and LID, from the socket and from the saved login (the LID is
+    // sometimes only in creds.me). Group mentions can use either.
+    const botIds = () => {
+      const me = (auth.state.creds as { me?: { id?: string; lid?: string } }).me;
+      const ids = [sock.user?.id, sock.user?.lid, me?.id, me?.lid].filter((x): x is string => !!x).map(userPart);
+      return [...new Set(ids)];
+    };
     sock.ev.on("messages.upsert", (event) => {
       void handleUpsert(event, { businessId, sock, web: this.deps.web, sentByBot: session.sentByBot, logger: log, media, botIds, groupName });
     });

@@ -182,8 +182,10 @@ async function handleGroup(msg: WAMessage, type: string, ctx: HandlerContext) {
   const groupJid = msg.key.remoteJid!;
   if (msg.key.fromMe || type !== "notify") return;
   const ids = (ctx.botIds?.() ?? []).filter(Boolean);
-  if (ids.length === 0) return;
-  const mentioned = mentionedJids(msg.message).some((j) => ids.includes(userPart(j)));
+  const mentions = mentionedJids(msg.message);
+  const mentioned = mentions.some((j) => ids.includes(userPart(j)));
+  // One line per group message so a missed mention is easy to diagnose.
+  ctx.logger.info({ group: groupJid, mentions: mentions.map(userPart), botIds: ids, mentioned }, mentioned ? "group: JARVIS mentioned" : "group: not mentioned, ignoring");
   if (!mentioned) return;
 
   const mediaInfo = ctx.media ? detectMedia(msg.message) : null;
